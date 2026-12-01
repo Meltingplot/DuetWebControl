@@ -749,6 +749,7 @@
 		},
 		"jobTimes": {
 			"caption": "Estimated / Measured",
+			"captionPrinting": "Time Remaining / Elapsed",
 			"filament": "Filament Usage",
 			"file": "File Progress",
 			"slicer": "Slicer",

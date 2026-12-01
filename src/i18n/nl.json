@@ -727,6 +727,7 @@
 		},
 		"jobTimes": {
 			"caption": "Geschat / Gemeten",
+			"captionPrinting": "Resterende tijd / Verstreken",
 			"filament": "Filamentverbruik",
 			"file": "Voortgang bestand",
 			"slicer": "Slicer",
