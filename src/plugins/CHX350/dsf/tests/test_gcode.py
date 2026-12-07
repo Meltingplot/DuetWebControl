@@ -61,3 +61,11 @@ def test_file_info_reads_tail_and_caches():
         assert file_info(path, "0:/gcodes/test.gcode") is info  # cached
     finally:
         os.unlink(path)
+
+
+def test_filament_used_per_extruder():
+    from chx350_gcode import parse_filament_used
+    tail = "; CONFIG_BLOCK_END\n\n; filament used [mm] = 2131.57\n; filament used [g] = 17.00\n"
+    assert parse_filament_used(tail) == [2131.57]
+    assert parse_filament_used("; filament used [mm] = 10.5, 0.00\n") == [10.5, 0.0]
+    assert parse_filament_used("; nothing here\n") == []
