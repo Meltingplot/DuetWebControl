@@ -13,6 +13,7 @@
 	"sbcAutoRestart": true,
 	"sbcOutputRedirected": true,
 	"sbcPermissions": [
+		"codeInterceptionReadWrite",
 		"commandExecution",
 		"objectModelRead",
 		"registerHttpEndpoints",
