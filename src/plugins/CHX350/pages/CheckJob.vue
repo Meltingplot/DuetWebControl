@@ -312,8 +312,9 @@ async function start() {
 	starting.value = true;
 	startError.value = null;
 	try {
-		// start.g refuses with an error reply (doors, mode); stay on the page and show why
-		await sendChecked(`M32 "${escapeFilename(filePath.value)}"`);
+		// start.g refuses with an error reply (doors, mode); stay on the page and show why.
+		// P1 = checked already: the backend's job check (dsf/chx350-daemon.py) lets this M32 pass
+		await sendChecked(`M32 "${escapeFilename(filePath.value)}" P1`);
 		router.push(ROUTES.job);
 	} catch (e) {
 		startError.value = getErrorMessage(e);

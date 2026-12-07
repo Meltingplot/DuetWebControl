@@ -9,6 +9,9 @@ uses for things the browser cannot get from the object model:
 - ``GET history?limit=<n>``        job history parsed from the firmware event log
 - ``GET diagnostics``              daemon + event log tail
 
+and intercepts ``M23`` and ``M32``: a job file that does not fit the machine is neither
+selected nor started, see ``chx350_jobcheck.py``.
+
 Targets DSF 3.7 / dsf-python 3.7 on Python >= 3.11. No third-party dependencies
 besides dsf-python.
 """
@@ -23,13 +26,14 @@ import sys
 import threading
 import time
 import traceback
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from chx350_eventlog import EventLogHistory  # noqa: E402
 from chx350_gcode import file_info  # noqa: E402
+from chx350_jobcheck import check_job, machine_tools, slicer_meta, virtual_path  # noqa: E402
 
 PLUGIN_ID = "CHX350"
 API_NAMESPACE = "CHX350"
@@ -130,9 +134,22 @@ try:
 except Exception:  # noqa: BLE001 - never fatal; the stock connect may just work
     pass
 
-from dsf.connections import CommandConnection  # noqa: E402
+from dsf.connections import CommandConnection, InterceptConnection  # noqa: E402
+from dsf.connections.init_messages.client_init_messages import InterceptionMode  # noqa: E402
 from dsf.http import HttpResponseType  # noqa: E402
-from dsf.object_model import HttpEndpointType  # noqa: E402
+from dsf.object_model import HttpEndpointType, LogLevel  # noqa: E402
+from dsf.object_model.messages import MessageType  # noqa: E402
+
+
+def _member(enum, name: str, old_name: str):
+    """An enum member by its dsf-python 3.7 name, else by the older name (deprecated in 3.7)"""
+    value = getattr(enum, name, None)
+    return value if value is not None else getattr(enum, old_name)
+
+
+MESSAGE_WARNING = _member(MessageType, "WARNING", "Warning")
+MESSAGE_ERROR = _member(MessageType, "ERROR", "Error")
+LOG_WARN = _member(LogLevel, "WARN", "Warn")
 
 _started = time.monotonic()
 _history = EventLogHistory()
@@ -246,6 +263,116 @@ def register_endpoints(cmd: CommandConnection):
     return registered
 
 
+# --- Job check (M23, M32) -------------------------------------------------------
+# Every way to start a job selects its file with M23 (then M24, like OrcaSlicer's "upload and
+# print") or M32 (the UI's check page, classic DWC, PanelDue). This interceptor checks the file
+# of both (chx350_jobcheck.py) and refuses the code on a finding: DSF then selects nothing, so
+# M32 starts nothing and the M24 after an M23 fails with "no file selected". The slicer does not
+# show the reply, so a finding also goes to the console and the event log as a warning. A check
+# that cannot be done lets the file through, with a warning too. Left alone: M23/M32 of a job
+# file, which selects the next job, M37 (simulation) and a code with P1 = "checked already",
+# which the UI's check page sends with its M32 (it refuses a blocked job itself; Tim,
+# 2026-12-07). RRF and DSF ignore P on M23/M32. P1 works from every client, so it is also the
+# way past a finding, e.g. M32 "<file>" P1 from the console. While this daemon does not run,
+# DSF selects every file unchecked.
+
+JOB_CHECK_FILTERS = ["M23", "M32"]
+_FILE_CHANNELS = ("File", "File2")
+
+
+def _code_file_name(code) -> str:
+    """The file name of ``M23/M32 "<name>"`` as DSF's Code.GetUnprecedentedString reads it;
+    dsf-python's own version does not know the letter '@' of an unprecedented string"""
+    params = list(getattr(code, "parameters", None) or [])
+    for param in params:
+        if param.letter == "@":
+            return str(param.string_value)
+    return " ".join(f"{param.letter}{param.string_value}" for param in params).strip()
+
+
+def _checked_already(code) -> bool:
+    """``P1``: the file was checked already (the UI's check page, CheckJob.vue)"""
+    return any(param.letter == "P" and str(param.string_value).strip() == "1"
+               for param in (getattr(code, "parameters", None) or []))
+
+
+def _check_selection(intercept: InterceptConnection, name: str) -> Tuple[str, List[str]]:
+    """Check the file an M23/M32 selects; returns (virtual path, findings)"""
+    if not name or ".." in name:
+        raise ValueError(f"ungültiger Dateiname '{name}'")
+    model = json.loads(intercept.get_serialized_object_model())
+    path = virtual_path(name, (model.get("directories") or {}).get("gCodes"))
+    real = intercept.resolve_path(path)
+    real = getattr(real, "result", real)
+    if not isinstance(real, str) or not os.path.isfile(real):
+        raise FileNotFoundError(path)
+    info = file_info(real, path)
+    # DSF's file info has the slicer's filament amount per extruder (which tools the job uses)
+    # and its customInfo; without it only the first tool counts as used
+    try:
+        dsf_info = intercept.get_file_info(path)
+        filament = list(dsf_info.filament or [])
+        custom_info = dict(dsf_info.custom_info or {})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("job check: no DSF file info for %s: %s", path, exc)
+        filament, custom_info = [], {}
+    return path, check_job(slicer_meta(info["config"], custom_info, path), machine_tools(model), filament)
+
+
+def _console_warning(intercept: InterceptConnection, text: str) -> None:
+    try:
+        intercept.write_message(MESSAGE_WARNING, text, True, LOG_WARN)
+    except Exception as exc:  # noqa: BLE001 - the code is answered all the same
+        logger.warning("console message failed: %s", exc)
+
+
+def _serve_job_checks(intercept: InterceptConnection) -> None:
+    while not _shutdown:
+        code = intercept.receive_code()
+        if str(getattr(code.channel, "value", code.channel)) in _FILE_CHANNELS:
+            intercept.ignore_code()
+            continue
+        name = _code_file_name(code)
+        if _checked_already(code):
+            logger.info("job check %s: checked already (P1)", name)
+            intercept.ignore_code()
+            continue
+        try:
+            path, findings = _check_selection(intercept, name)
+        except Exception as exc:  # noqa: BLE001 - every code must be answered, or its channel hangs
+            logger.warning("job check of %s failed: %s", name, exc)
+            _console_warning(intercept, f"Druckdatei {name} nicht geprüft ({exc}), Auswahl zugelassen")
+            intercept.ignore_code()
+            continue
+        if not findings:
+            logger.info("job check %s: passed", path)
+            intercept.ignore_code()
+            continue
+        text = f"Druckdatei {path} abgelehnt: " + "; ".join(findings)
+        logger.warning("job check: %s", text)
+        _console_warning(intercept, text)
+        intercept.resolve_code(MESSAGE_ERROR, text)
+
+
+def run_job_check_interceptor() -> None:
+    """Thread: intercept M23/M32 and check the file, reconnecting after a lost connection"""
+    while not _shutdown:
+        intercept = InterceptConnection(InterceptionMode.PRE, filters=JOB_CHECK_FILTERS)
+        try:
+            intercept.connect()
+            logger.info("intercepting %s (job check)", ", ".join(JOB_CHECK_FILTERS))
+            _serve_job_checks(intercept)
+        except Exception as exc:  # noqa: BLE001
+            if not _shutdown:
+                logger.warning("job check interceptor: %s - reconnecting", exc)
+                time.sleep(2)
+        finally:
+            try:
+                intercept.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _signal_handler(_signum, _frame):
     global _shutdown
     _shutdown = True
@@ -271,6 +398,7 @@ def main() -> None:
         sys.exit(1)
 
     endpoints = register_endpoints(cmd)
+    threading.Thread(target=run_job_check_interceptor, name="job-check", daemon=True).start()
     logger.info("ready - version %s, %d endpoints", VERSION, len(endpoints))
 
     try:
