@@ -4,6 +4,7 @@ Needs dsf-python (the daemon imports it), skipped without it."""
 import importlib.util
 import json
 import os
+import socket
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -27,32 +28,31 @@ ORCA_TAIL = """G1 X10 Y10
 ; printer_model = Meltingplot CHX 350
 ; required_nozzle_HRC = 3
 ; CONFIG_BLOCK_END
+
+; filament used [mm] = 2131.57
 """
 
 
 class FakeIntercept:
     """Records what the daemon does with each intercepted code"""
 
-    def __init__(self, model, real_path, codes_in=(), file_info=None):
+    def __init__(self, model, real_path, codes_in=()):
         self.model = model
         self.real_path = real_path
         self.codes_in = list(codes_in)
-        self.file_info = file_info if file_info is not None else SimpleNamespace(filament=[1000.0], custom_info={})
+        self.input = "{}"  # a code is waiting, so _wait_for_code returns at once
+        self.timeout = 0
         self.resolved_paths = []
         self.messages = []
         self.answers = []
 
     def get_serialized_object_model(self):
-        return json.dumps(self.model)
+        # As DSF sends it (IPC/Processors/Command.cs) and dsf-python passes it on
+        return json.dumps({"success": True, "result": self.model})
 
     def resolve_path(self, name):
         self.resolved_paths.append(name)
         return self.real_path
-
-    def get_file_info(self, name):
-        if isinstance(self.file_info, Exception):
-            raise self.file_info
-        return self.file_info
 
     def write_message(self, message_type, message, output_message, log_level):
         self.messages.append((message_type, message, output_message, log_level))
@@ -115,7 +115,8 @@ def test_finding_refuses_the_selection_and_warns_in_the_console(job_file):
     text = ("Druckdatei 0:/gcodes/part.gcode abgelehnt: T0: Material weicht ab (Datei PLA, geladen PETG); "
             "T0: Düsendurchmesser weicht ab (Datei 0.80 mm, eingebaut 0.40 mm)")
     assert intercept.answers == [("resolve", daemon.MESSAGE_ERROR, text)]
-    assert intercept.messages == [(daemon.MESSAGE_WARNING, text, True, daemon.LOG_WARN)]
+    # The console only: DSF writes the code's error reply to the event log itself
+    assert intercept.messages == [(daemon.MESSAGE_WARNING, text, True, daemon.LOG_OFF)]
 
 
 def test_failed_check_lets_the_file_through_with_a_warning():
@@ -124,6 +125,7 @@ def test_failed_check_lets_the_file_through_with_a_warning():
     assert intercept.answers == [("ignore", None, None)]
     assert len(intercept.messages) == 1
     assert intercept.messages[0][1].startswith("Druckdatei part.gcode nicht geprüft")
+    assert intercept.messages[0][3] == daemon.LOG_WARN  # nothing else logs a code that passes
 
 
 def test_job_file_channels_are_left_alone(job_file):
@@ -133,11 +135,41 @@ def test_job_file_channels_are_left_alone(job_file):
     assert intercept.resolved_paths == []
 
 
-def test_without_dsf_file_info_only_the_first_tool_counts(job_file):
-    intercept = FakeIntercept(machine("PETG"), job_file, [m23("part.gcode")], file_info=RuntimeError("no info"))
+def test_filament_amounts_from_the_tail_pick_the_tools(job_file):
+    # Tool 1 holds PETG and a 0.6 mm nozzle, tool 0 matches: the file uses extruder 0 only
+    om = machine("PLA NX2 matt 0.8mm")
+    om["tools"].append({"number": 1, "filamentExtruder": 1, "extruders": [1]})
+    om["move"]["extruders"].append({"filament": "PETG", "filamentDiameter": 2.85})
+    intercept = FakeIntercept(om, job_file, [m23("part.gcode")])
     serve(intercept)
-    assert intercept.answers[0][0] == "resolve"
-    assert "T0: Material weicht ab" in intercept.answers[0][2]
+    assert intercept.answers == [("ignore", None, None)]
+
+
+def test_a_lost_connection_is_no_check_failure(job_file):
+    class Lost(FakeIntercept):
+        def get_serialized_object_model(self):
+            raise TimeoutError("Timeout while waiting for JSON response")
+
+    intercept = Lost(machine("PETG"), job_file, [m23("part.gcode")])
+    with pytest.raises(TimeoutError):
+        serve(intercept)
+    assert intercept.answers == []
+    assert intercept.messages == []
+    assert intercept.timeout == daemon.JOB_CHECK_COMMAND_TIMEOUT
+
+
+def test_wait_for_code_sees_a_closed_connection():
+    ours, theirs = socket.socketpair()
+    try:
+        intercept = SimpleNamespace(input="", socket=ours)
+        theirs.sendall(b"{")
+        assert daemon._wait_for_code(intercept) is True
+        ours.recv(1)
+        theirs.close()
+        with pytest.raises(ConnectionError):
+            daemon._wait_for_code(intercept)
+    finally:
+        ours.close()
 
 
 def test_unprecedented_name_without_the_letter():
@@ -178,3 +210,21 @@ def test_other_p_values_are_checked(job_file):
     intercept = FakeIntercept(machine("PETG"), job_file, [code])
     serve(intercept)
     assert intercept.answers[0][0] == "resolve"
+
+
+def test_object_model_with_or_without_the_response_wrapper():
+    model = machine("PETG")
+    assert daemon._object_model(SimpleNamespace(get_serialized_object_model=lambda: json.dumps({"success": True, "result": model}))) == model
+    assert daemon._object_model(SimpleNamespace(get_serialized_object_model=lambda: json.dumps(model))) == model
+    failed = SimpleNamespace(get_serialized_object_model=lambda: json.dumps({"success": False, "result": None, "errorMessage": "x"}))
+    with pytest.raises(RuntimeError):
+        daemon._object_model(failed)
+
+
+def test_no_tools_is_no_pass(job_file):
+    om = machine("PETG")
+    om["tools"] = []
+    intercept = FakeIntercept(om, job_file, [m23("part.gcode")])
+    serve(intercept)
+    assert intercept.answers == [("ignore", None, None)]
+    assert "nicht geprüft (keine Werkzeuge im Objektmodell)" in intercept.messages[0][1]

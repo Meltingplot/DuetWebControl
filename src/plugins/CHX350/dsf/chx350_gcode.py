@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import re
 from collections import OrderedDict
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 TAIL_BYTES = 256 * 1024
 CACHE_SIZE = 256
@@ -43,6 +43,9 @@ WANTED_KEYS = (
 )
 
 _LINE_RE = re.compile(r"^;\s*(?P<key>[^=]+?)\s*=\s*(?P<value>.*?)\s*$")
+# The slicer's filament amount per extruder: OrcaSlicer writes it after CONFIG_BLOCK_END,
+# PrusaSlicer among its other "; key = value" lines ("; filament used [mm] = 2131.57, 0.00")
+_FILAMENT_USED_RE = re.compile(r"^;\s*filament used \[mm\]\s*=\s*(?P<value>.+?)\s*$", re.MULTILINE)
 
 
 def read_tail(path: str, size: int = TAIL_BYTES) -> str:
@@ -92,6 +95,20 @@ def parse_config_block(text: str) -> Tuple[Dict[str, str], str]:
     return config, source
 
 
+def parse_filament_used(text: str) -> List[float]:
+    """The filament amount per extruder in mm from the last ``; filament used [mm]`` line, [] without one"""
+    matches = list(_FILAMENT_USED_RE.finditer(text))
+    if not matches:
+        return []
+    amounts: List[float] = []
+    for part in matches[-1].group("value").split(","):
+        try:
+            amounts.append(float(part.strip()))
+        except ValueError:
+            amounts.append(0.0)
+    return amounts
+
+
 class FileInfoCache:
     """Small LRU keyed by (path, size, mtime_ns)."""
 
@@ -123,13 +140,15 @@ def file_info(real_path: str, display_name: str) -> dict:
     if cached is not None:
         return cached
 
-    config, source = parse_config_block(read_tail(real_path))
+    tail = read_tail(real_path)
+    config, source = parse_config_block(tail)
     record = {
         "name": display_name,
         "size": stat.st_size,
         "mtime": _iso(stat.st_mtime),
         "source": source,
         "config": config,
+        "filament": parse_filament_used(tail),
     }
     _cache.put(key, record)
     return record
