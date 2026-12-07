@@ -21,7 +21,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import select
 import signal
+import socket
 import sys
 import threading
 import time
@@ -150,6 +152,7 @@ def _member(enum, name: str, old_name: str):
 MESSAGE_WARNING = _member(MessageType, "WARNING", "Warning")
 MESSAGE_ERROR = _member(MessageType, "ERROR", "Error")
 LOG_WARN = _member(LogLevel, "WARN", "Warn")
+LOG_OFF = _member(LogLevel, "OFF", "Off")
 
 _started = time.monotonic()
 _history = EventLogHistory()
@@ -278,6 +281,12 @@ def register_endpoints(cmd: CommandConnection):
 
 JOB_CHECK_FILTERS = ["M23", "M32"]
 _FILE_CHANNELS = ("File", "File2")
+# DSF ends an interception connection on which a command fails ("Terminating connection due to
+# unexpected exception", seen with GetFileInfo on the lab CHX 350, 2026-12-07) and the code then
+# goes on unchecked. dsf-python 3.7.0b1, the image's, never notices a closed connection and spins
+# in receive_json at full CPU: the wait for a code below watches the socket itself, and a command
+# during a check gives up after this many seconds, so the thread reconnects instead
+JOB_CHECK_COMMAND_TIMEOUT = 10
 
 
 def _code_file_name(code) -> str:
@@ -296,39 +305,71 @@ def _checked_already(code) -> bool:
                for param in (getattr(code, "parameters", None) or []))
 
 
+def _object_model(intercept: InterceptConnection) -> dict:
+    """The object model. DSF answers GetObjectModel with {"success": true, "result": <model>}
+    (IPC/Processors/Command.cs, SuccessResponseStart), and dsf-python's get_serialized_object_model
+    hands that over as it is"""
+    data = json.loads(intercept.get_serialized_object_model())
+    if isinstance(data, dict) and "success" in data and "result" in data:
+        if not data["success"]:
+            raise RuntimeError(f"GetObjectModel failed: {data.get('errorMessage') or data}")
+        return data["result"] or {}
+    return data
+
+
 def _check_selection(intercept: InterceptConnection, name: str) -> Tuple[str, List[str]]:
     """Check the file an M23/M32 selects; returns (virtual path, findings)"""
     if not name or ".." in name:
         raise ValueError(f"ungültiger Dateiname '{name}'")
-    model = json.loads(intercept.get_serialized_object_model())
+    model = _object_model(intercept)
+    tools = machine_tools(model)
+    if not tools:
+        raise ValueError("keine Werkzeuge im Objektmodell")
     path = virtual_path(name, (model.get("directories") or {}).get("gCodes"))
     real = intercept.resolve_path(path)
     real = getattr(real, "result", real)
     if not isinstance(real, str) or not os.path.isfile(real):
         raise FileNotFoundError(path)
+    # The file's tail only: no further DSF command, each one that fails would end the interception
+    # (see JOB_CHECK_COMMAND_TIMEOUT). The filament amounts tell which tools the job uses; without
+    # them only the first tool counts as used. DSF's customInfo is not read here
     info = file_info(real, path)
-    # DSF's file info has the slicer's filament amount per extruder (which tools the job uses)
-    # and its customInfo; without it only the first tool counts as used
-    try:
-        dsf_info = intercept.get_file_info(path)
-        filament = list(dsf_info.filament or [])
-        custom_info = dict(dsf_info.custom_info or {})
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("job check: no DSF file info for %s: %s", path, exc)
-        filament, custom_info = [], {}
-    return path, check_job(slicer_meta(info["config"], custom_info, path), machine_tools(model), filament)
+    filament = info.get("filament") or []
+    logger.debug("job check %s: slicer data from %s, filament %s, tools %s", path, info.get("source"), filament,
+                [(t["number"], t["filament"], t["nozzleDiameter"], t["nozzleType"]) for t in tools])
+    return path, check_job(slicer_meta(info["config"], {}, path), tools, filament)
 
 
-def _console_warning(intercept: InterceptConnection, text: str) -> None:
+def _console_warning(intercept: InterceptConnection, text: str, event_log: bool) -> None:
+    """A warning in the console; in the event log too unless DSF logs the code's error reply there itself"""
     try:
-        intercept.write_message(MESSAGE_WARNING, text, True, LOG_WARN)
+        intercept.write_message(MESSAGE_WARNING, text, True, LOG_WARN if event_log else LOG_OFF)
     except Exception as exc:  # noqa: BLE001 - the code is answered all the same
         logger.warning("console message failed: %s", exc)
 
 
+def _wait_for_code(intercept: InterceptConnection) -> bool:
+    """Wait until DSF sends the next code; False on shutdown. Raises ConnectionError when DSF has
+    closed the connection, which dsf-python 3.7.0b1 would read forever (JOB_CHECK_COMMAND_TIMEOUT)"""
+    if getattr(intercept, "input", ""):
+        return True  # already received
+    sock = intercept.socket
+    while not _shutdown:
+        readable, _, _ = select.select([sock], [], [], 1.0)
+        if readable:
+            if sock.recv(1, socket.MSG_PEEK) == b"":
+                raise ConnectionError("DSF closed the interception connection")
+            return True
+    return False
+
+
 def _serve_job_checks(intercept: InterceptConnection) -> None:
     while not _shutdown:
+        if not _wait_for_code(intercept):
+            return
+        intercept.timeout = 0
         code = intercept.receive_code()
+        intercept.timeout = JOB_CHECK_COMMAND_TIMEOUT
         if str(getattr(code.channel, "value", code.channel)) in _FILE_CHANNELS:
             intercept.ignore_code()
             continue
@@ -339,9 +380,11 @@ def _serve_job_checks(intercept: InterceptConnection) -> None:
             continue
         try:
             path, findings = _check_selection(intercept, name)
+        except (TimeoutError, ConnectionError):
+            raise  # the connection is gone (JOB_CHECK_COMMAND_TIMEOUT): reconnect, DSF passed the code on
         except Exception as exc:  # noqa: BLE001 - every code must be answered, or its channel hangs
-            logger.warning("job check of %s failed: %s", name, exc)
-            _console_warning(intercept, f"Druckdatei {name} nicht geprüft ({exc}), Auswahl zugelassen")
+            logger.debug("job check of %s failed: %s", name, exc)
+            _console_warning(intercept, f"Druckdatei {name} nicht geprüft ({exc}), Auswahl zugelassen", True)
             intercept.ignore_code()
             continue
         if not findings:
@@ -349,8 +392,8 @@ def _serve_job_checks(intercept: InterceptConnection) -> None:
             intercept.ignore_code()
             continue
         text = f"Druckdatei {path} abgelehnt: " + "; ".join(findings)
-        logger.warning("job check: %s", text)
-        _console_warning(intercept, text)
+        logger.debug("job check: %s", text)
+        _console_warning(intercept, text, False)
         intercept.resolve_code(MESSAGE_ERROR, text)
 
 
