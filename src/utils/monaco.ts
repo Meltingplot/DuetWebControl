@@ -6,7 +6,10 @@
 import type * as Monaco from "monaco-editor-core";
 import { watch } from "vue";
 
+import { isPluginLoaded } from "@/plugins";
+import router from "@/router";
 import { getObjectModelDescription } from "@/utils/objectModelDoc";
+import Path from "@/utils/path";
 
 import type { useMachineStore } from "@/stores/machine";
 
@@ -26,6 +29,16 @@ export function ensureMonaco(machineStore?: ReturnType<typeof useMachineStore>):
 				import("@duet3d/monacotokens"),
 			]);
 			tokens.registerDuetLanguages(monaco);
+			// No published @duet3d/monacotokens has registerDuetLinkHandler yet (3.7.1 lacks it), and calling it
+			// unchecked rejects this setup, which leaves every editor broken. Drop the guard once a release has it
+			const { registerDuetLinkHandler } = tokens as typeof tokens & {
+				registerDuetLinkHandler?: (monacoInstance: typeof monaco, handlers: { openFile(filename: string): void; openObjectModelPath(path: string): void; canOpenObjectModelPath(): boolean }) => void
+			};
+			registerDuetLinkHandler?.(monaco, {
+				openFile: (filename) => { void router.push(Path.editRoute(filename)); },
+				openObjectModelPath: (path) => { void router.push({ path: "/Plugins/ObjectModel", query: { path } }); },
+				canOpenObjectModelPath: () => isPluginLoaded("ObjectModelBrowser")
+			});
 			return monaco as unknown as typeof Monaco;
 		})();
 
