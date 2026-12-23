@@ -101,7 +101,6 @@
 		"tool": "T{n}",
 		"nozzle": "Düse {d}",
 		"noFilament": "— leer",
-		"target": "Soll {t}",
 		"filamentMonitor": "Filament-Monitor",
 		"monitor": {
 			"ok": "OK",
@@ -454,6 +453,16 @@
 		"heating": "heizt auf",
 		"cooling": "kühlt ab",
 		"reached": "erreicht"
+	},
+	"heaterState": {
+		"title": "Zustand der Heizung",
+		"off": "Aus",
+		"standby": "Standby",
+		"active": "Aktiv",
+		"fault": "Fehler",
+		"tuning": "Einmessen",
+		"offline": "Offline",
+		"locked": "Während der Auftrag läuft, bleibt diese Heizung aktiv. Pausieren oder abbrechen, um sie auf Standby zu stellen oder auszuschalten."
 	},
 	"heater": {
 		"current": "Ist-Temperatur",

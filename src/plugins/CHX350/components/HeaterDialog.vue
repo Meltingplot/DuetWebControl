@@ -51,6 +51,19 @@
 .reading__line .chx-phase {
 	margin-top: 0;
 }
+.states {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+.states__btn {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.states__temp {
+	font: 500 13px/1 var(--mp-font-mono, monospace);
+}
 .presets {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -103,6 +116,9 @@
 .actions .v-btn {
 	min-width: 180px;
 }
+.actions__apply {
+	margin-left: auto;
+}
 </style>
 
 <template>
@@ -130,6 +146,22 @@
 							<span>{{ $t("plugins.CHX350.heater.power", { power: formatLoad(heaterLoad(heater)) }) }}</span>
 						</div>
 					</div>
+
+					<!-- A tool's nozzle can also wait at its standby temperature; bed and chamber are only on or off -->
+					<template v-if="target?.kind === 'nozzle'">
+						<span class="chx-label">{{ $t("plugins.CHX350.heaterState.title") }}</span>
+						<div class="states">
+							<v-btn v-for="s in toolStates" :key="s.state" size="x-large" class="chx-btn" :aria-pressed="heater.state === s.state"
+								   :variant="heater.state === s.state ? 'flat' : 'outlined'" :color="heater.state === s.state ? 'secondary' : undefined"
+								   :disabled="disabled || s.locked" :loading="sending === s.state" @click="setToolState(s.state, s.code)">
+								<span class="states__btn">
+									<span>{{ $t(`plugins.CHX350.heaterState.${s.state}`) }}</span>
+									<span v-if="s.temp !== null" class="states__temp">{{ formatTemp(s.temp, 0) }}</span>
+								</span>
+							</v-btn>
+						</div>
+						<div v-if="offLocked" class="hint">{{ $t("plugins.CHX350.heaterState.locked") }}</div>
+					</template>
 
 					<template v-if="presets.length > 0">
 						<span class="chx-label">{{ $t("plugins.CHX350.heater.presets") }}</span>
@@ -168,16 +200,16 @@
 					   :disabled="state.uiFrozen.value || sending !== null" :loading="sending === 'reset'" @click="send('reset', `M562 P${heaterIndex}`, false)">
 					{{ $t("plugins.CHX350.job.acknowledge") }}
 				</v-btn>
-				<v-btn v-else size="x-large" variant="outlined" class="chx-btn" prepend-icon="mdi-power" :disabled="disabled || offLocked || heater.state === HeaterState.off"
+				<v-btn v-else-if="target?.kind !== 'nozzle'" size="x-large" variant="outlined" class="chx-btn" prepend-icon="mdi-power" :disabled="disabled || offLocked || heater.state === HeaterState.off"
 					   :loading="sending === 'off'" @click="switchOff">
 					{{ $t("plugins.CHX350.heater.off") }}
 				</v-btn>
-				<v-btn size="x-large" color="primary" variant="flat" class="chx-btn" prepend-icon="mdi-fire" :disabled="disabled || !valid"
+				<v-btn size="x-large" color="primary" variant="flat" class="chx-btn actions__apply" prepend-icon="mdi-fire" :disabled="disabled || !valid"
 					   :loading="sending === 'set'" @click="apply">
 					{{ $t("plugins.CHX350.heater.apply") }}
 				</v-btn>
 			</div>
-			<div v-if="heater !== null && offLocked" class="hint">{{ $t("plugins.CHX350.heater.offLocked") }}</div>
+			<div v-if="heater !== null && offLocked && target?.kind !== 'nozzle'" class="hint">{{ $t("plugins.CHX350.heater.offLocked") }}</div>
 		</div>
 	</v-dialog>
 </template>
@@ -234,7 +266,8 @@ const title = computed(() => {
 	}
 });
 
-type Action = "set" | "off" | "reset";
+type ToolHeaterState = HeaterState.off | HeaterState.standby | HeaterState.active;
+type Action = "set" | "reset" | ToolHeaterState;
 const sending = ref<Action | null>(null);
 const error = ref<string | null>(null);
 
@@ -258,13 +291,27 @@ const setpointText = computed(() => {
 const disabled = computed(() => state.uiFrozen.value || heater.value === null || faulted.value || sending.value !== null);
 /**
  * A running job needs the bed, the chamber and the selected tool's nozzles; switching one of them
- * off would ruin the part. New setpoints stay possible, as in the Anpassen dialog
+ * off (or to standby) would ruin the part. New setpoints stay possible, as in the Anpassen dialog
  */
 const offLocked = computed(() => {
 	if (!state.printing.value || state.jobPaused.value) {
 		return false;
 	}
 	return props.target?.kind !== "nozzle" || tool.value?.number === machineStore.model.state.currentTool;
+});
+
+/** Setpoint the nozzle's tool holds for the active state; it survives standby and off */
+const toolIndex = computed(() => props.target?.kind === "nozzle" ? (tool.value?.heaters.indexOf(props.target.heater) ?? -1) : -1);
+const activeSetpoint = computed(() => (props.target?.kind === "nozzle" ? tool.value?.active[toolIndex.value] : heater.value?.active) ?? 0);
+
+/** States M568 A can put the tool's heaters in; one without a setpoint has nothing to heat to */
+const toolStates = computed(() => {
+	const standby = tool.value?.standby[toolIndex.value] ?? 0;
+	return [
+		{ state: HeaterState.off as const, code: 0, temp: null, locked: offLocked.value },
+		{ state: HeaterState.standby as const, code: 1, temp: standby, locked: offLocked.value || standby <= 0 },
+		{ state: HeaterState.active as const, code: 2, temp: activeSetpoint.value, locked: activeSetpoint.value <= 0 }
+	];
 });
 
 // RRF rejects setpoints at or above the heater's M143 limit (and at or below its lower limit)
@@ -282,11 +329,11 @@ const entry = ref("");
 const value = computed(() => parseInt(entry.value, 10));
 const valid = computed(() => Number.isFinite(value.value) && value.value > minTemp.value && value.value < maxTemp.value);
 
-// Start from the setpoint the heater runs at, so +5/−5 adjusts it directly
+// Start from the active setpoint, the one "Heizen" writes. Not from the standby temperature: applying
+// it unchanged while paused would let the job resume at standby temperature
 watch(() => props.target, (target) => {
 	error.value = null;
-	const h = heater.value;
-	const setpoint = h?.state === HeaterState.standby ? h.standby : (h?.active ?? 0);
+	const setpoint = activeSetpoint.value;
 	entry.value = (target !== null && setpoint > 0) ? String(Math.round(setpoint)) : "";
 }, { immediate: true });
 
@@ -309,7 +356,7 @@ function nudge(delta: number) {
 
 // #region Sending
 
-// The dialog closes once the code went through; a fault reset keeps it open to set the heater again
+// The dialog closes once a temperature went through; a fault reset or a new state keeps it open
 async function send(kind: Action, code: string, closeAfter = true) {
 	error.value = null;
 	sending.value = kind;
@@ -327,8 +374,9 @@ async function send(kind: Action, code: string, closeAfter = true) {
 
 /**
  * M568 S only stores the setpoint of a heater that is off (RRF switches on only heaters in
- * active or standby), so an idle machine also turns the nozzle on with A2. During a job the slicer
- * manages active and standby, so a parked nozzle keeps its state there
+ * active or standby), so the nozzle is also turned on with A2, idle or paused (pause.g leaves the
+ * tool on standby). While a job runs the slicer manages active and standby, so a parked nozzle keeps
+ * its state there
  */
 function apply() {
 	if (!valid.value || props.target === null) {
@@ -336,12 +384,12 @@ function apply() {
 	}
 	if (props.target.kind === "nozzle") {
 		const t = tool.value;
-		const index = t?.heaters.indexOf(props.target.heater) ?? -1;
+		const index = toolIndex.value;
 		if (t === null || index < 0) {
 			return;
 		}
 		const setpoints = t.active.map((temp, i) => (i === index) ? value.value : temp).join(":");
-		const turnOn = heater.value?.state === HeaterState.off || !state.printing.value;
+		const turnOn = heater.value?.state === HeaterState.off || !state.printing.value || state.jobPaused.value;
 		send("set", `M568 P${t.number} S${setpoints}${turnOn ? " A2" : ""}`);
 	} else {
 		// M140/M141 S also switch the heater to active
@@ -349,17 +397,17 @@ function apply() {
 	}
 }
 
-// A0 keeps the tool's setpoints for the next time it is switched on
-function switchOff() {
-	if (props.target === null) {
-		return;
+/** Only the heaters change, the tool selection stays; the tool keeps its setpoints in every state */
+function setToolState(newState: ToolHeaterState, code: number) {
+	if (tool.value !== null) {
+		send(newState, `M568 P${tool.value.number} A${code}`, false);
 	}
-	if (props.target.kind === "nozzle") {
-		if (tool.value !== null) {
-			send("off", `M568 P${tool.value.number} A0`);
-		}
-	} else {
-		send("off", `${props.target.kind === "bed" ? "M140" : "M141"} P0 S-273.15`);
+}
+
+/** Bed and chamber; a nozzle is switched off through its tool, see setToolState */
+function switchOff() {
+	if (props.target !== null && props.target.kind !== "nozzle") {
+		send(HeaterState.off, `${props.target.kind === "bed" ? "M140" : "M141"} P0 S-273.15`);
 	}
 }
 

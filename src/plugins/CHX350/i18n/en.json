@@ -101,7 +101,6 @@
 		"tool": "T{n}",
 		"nozzle": "Nozzle {d}",
 		"noFilament": "— empty",
-		"target": "Target {t}",
 		"filamentMonitor": "Filament monitor",
 		"monitor": {
 			"ok": "OK",
@@ -454,6 +453,16 @@
 		"heating": "heating",
 		"cooling": "cooling",
 		"reached": "reached"
+	},
+	"heaterState": {
+		"title": "Heater state",
+		"off": "Off",
+		"standby": "Standby",
+		"active": "Active",
+		"fault": "Fault",
+		"tuning": "Tuning",
+		"offline": "Offline",
+		"locked": "This heater stays active while the job runs. Pause or cancel the job to put it on standby or switch it off."
 	},
 	"heater": {
 		"current": "Current temperature",
