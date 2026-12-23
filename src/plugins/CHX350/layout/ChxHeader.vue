@@ -115,6 +115,7 @@
 						:aria-label="heaterAria(r.label, r.current)" @click="heaterTarget = r.target">
 					<div class="chx-label">{{ r.label }}</div>
 					<div class="chx-value">{{ formatTemp(r.current) }}</div>
+					<HeaterStateLabel v-if="r.heater" :heater="r.heater" />
 				</button>
 				<div v-else class="temp">
 					<div class="chx-label">{{ r.label }}</div>
@@ -131,6 +132,7 @@
 </template>
 
 <script setup lang="ts">
+import type { Heater } from "@duet3d/objectmodel";
 import { computed, ref } from "vue";
 
 import i18n from "@/i18n";
@@ -138,6 +140,7 @@ import { useMachineStore } from "@/stores/machine";
 import { LogLevel, useUiStore } from "@/stores/ui";
 
 import HeaterDialog from "../components/HeaterDialog.vue";
+import HeaterStateLabel from "../components/HeaterStateLabel.vue";
 import { useMachineState } from "../composables/useMachineState";
 import { formatTemp, type HeaterTarget, useTemps } from "../composables/useTemps";
 import { useChxSettings } from "../settings";
@@ -195,25 +198,29 @@ interface Reading {
 	label: string;
 	current: number | null;
 	target: HeaterTarget | null;
+	/** Heater whose state is shown below the temperature, null for a plain sensor */
+	heater: Heater | null;
 }
 const readings = computed<Array<Reading>>(() => {
 	const list: Array<Reading> = [];
 	if (temps.chamberSource.value !== "none") {
 		const isHeater = temps.chamberSource.value === "heater" && isHeaterReading(machineStore.chamberHeaterMapping[0]?.[0]);
-		list.push({ key: "chamber", label: chamberLabel.value, current: temps.chamberCurrent.value, target: isHeater ? { kind: "chamber" } : null });
+		list.push({ key: "chamber", label: chamberLabel.value, current: temps.chamberCurrent.value, target: isHeater ? { kind: "chamber" } : null, heater: isHeater ? temps.chamberHeater.value : null });
 	}
 	list.push({
 		key: "bed",
 		label: i18n.global.t("plugins.CHX350.header.bed"),
 		current: temps.bedCurrent.value,
-		target: isHeaterReading(machineStore.bedHeaterMapping[0]?.[0]) ? { kind: "bed" } : null
+		target: isHeaterReading(machineStore.bedHeaterMapping[0]?.[0]) ? { kind: "bed" } : null,
+		heater: temps.bedHeater.value
 	});
 	for (const n of headerNozzles.value) {
 		list.push({
 			key: `nozzle${n.heater}`,
 			label: nozzleLabel(n.tool),
 			current: n.current,
-			target: isHeaterReading(n.heater) ? { kind: "nozzle", heater: n.heater, tool: n.tool } : null
+			target: isHeaterReading(n.heater) ? { kind: "nozzle", heater: n.heater, tool: n.tool } : null,
+			heater: machineStore.model.heat.heaters[n.heater] ?? null
 		});
 	}
 	return list;

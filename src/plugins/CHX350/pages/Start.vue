@@ -117,10 +117,6 @@
 	font: 700 16px/1.2 var(--mp-font-mono, monospace);
 	color: var(--text-strong);
 }
-.tool__target {
-	font: 500 11px/1.2 var(--mp-font-mono, monospace);
-	color: var(--text-body);
-}
 </style>
 
 <template>
@@ -177,7 +173,7 @@
 					</div>
 					<div class="text-right">
 						<div class="tool__temp">{{ formatTemp(t.current) }}</div>
-						<div class="tool__target">{{ $t("plugins.CHX350.start.target", { t: (t.active ?? 0) > 0 ? formatTemp(t.active, 0) : $t("plugins.CHX350.generic.off") }) }}</div>
+						<HeaterStateLabel v-if="t.heater" :heater="t.heater" />
 					</div>
 				</div>
 				<div v-for="m in monitorRows" :key="m.key" class="row">
@@ -204,6 +200,7 @@ import Path, { extractFileName } from "@/utils/path";
 import ChxCamera from "../components/ChxCamera.vue";
 import ChxCameraBox from "../components/ChxCameraBox.vue";
 import ChxTile from "../components/ChxTile.vue";
+import HeaterStateLabel from "../components/HeaterStateLabel.vue";
 import { useJob } from "../composables/useJob";
 import { useMachineState } from "../composables/useMachineState";
 import { formatTemp, useTemps } from "../composables/useTemps";
