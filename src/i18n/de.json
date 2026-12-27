@@ -241,6 +241,7 @@
 	"event": {
 		"connectError": "Konnte keine Verbindung zu {0} herstellen",
 		"connected": "Verbindung zu {0} hergestellt",
+		"connectedUnnamed": "Verbunden!",
 		"connectionLost": "Konnte Verbindung zu {0} nicht aufrecht erhalten",
 		"updateStarted": "Update gestartet, die Verbindung kann unterbrochen werden",
 		"updateFinished": "Update abgeschlossen",
@@ -249,6 +250,7 @@
 		"reconnected": "Verbindung hergestellt",
 		"disconnectError": "Konnte Verbindung zu {0} nicht trennen",
 		"disconnected": "Verbindung zu {0} getrennt",
+		"disconnectedUnnamed": "Verbindung zur Maschine getrennt",
 		"dwcPluginLoadError": "Konnte DWC-Plugin {0} nicht laden: {1}",
 		"startupError": "Fehler in Startdatei {0} Zeile {1}: {2}",
 		"settingsConflict": "Eine andere UI-Sitzung hat Einstellungen verändert, die Sie ebenfalls bearbeitet haben; Ihre Änderungen wurden beibehalten",
@@ -281,6 +283,7 @@
 			"updating": "Aktualisiere",
 			"off": "Aus",
 			"halted": "Angehalten",
+			"held": "Vorschubhalt",
 			"pausing": "Pausiere",
 			"paused": "Pausiert",
 			"resuming": "Wiederaufnahme",
@@ -297,6 +300,7 @@
 		"sdCard": "SD-Karte {0}",
 		"mounted": "eingebunden",
 		"notMounted": "nicht eingebunden",
+		"unmount": "Aushängen",
 		"extracting": "Extrahiere",
 		"uploading": "Lade hoch",
 		"active": "Aktiv",
@@ -358,6 +362,10 @@
 		"mount": {
 			"successTitle": "SD-Karte eingebunden",
 			"errorTitle": "Konnte SD-Karte nicht einbinden"
+		},
+		"unmount": {
+			"successTitle": "Laufwerk ausgehängt",
+			"errorTitle": "Konnte Laufwerk nicht aushängen"
 		},
 		"newFile": {
 			"errorTitle": "Konnte Datei nicht erstellen"
@@ -422,7 +430,6 @@
 	},
 	"layout": {
 		"backToHub": "Zur Startseite",
-		"listDevices": "Zurück zur Geräteliste",
 		"statusPanel": "Status",
 		"showStatusPanel": "Statusbereich anzeigen",
 		"hideStatusPanel": "Statusbereich ausblenden",
@@ -501,6 +508,16 @@
 		"emergencyStop": {
 			"caption": "NOT-AUS",
 			"title": "Erzwingt einen sofortigen Softwarereset (M112+M999)"
+		},
+		"feedHold": {
+			"caption": "Vorschubhalt",
+			"title": "Alle Bewegungen so schnell wie möglich anhalten und die Position halten (M25.1)",
+			"release": "Fortsetzen",
+			"releaseTitle": "Den Vorschubhalt aufheben und fortfahren (M24)"
+		},
+		"feedHoldStop": {
+			"caption": "Stopp",
+			"title": "Alle Bewegungen so schnell wie möglich anhalten und den Auftrag sowie alle Makros abbrechen (M25.1 S1)"
 		},
 		"refresh": {
 			"caption": "Aktualisieren"
@@ -582,6 +599,7 @@
 			"caption": "Makros",
 			"noMacros": "Keine Makros",
 			"directoryNotFound": "Verzeichnis nicht gefunden",
+			"driveUnmounted": "Laufwerk ist nicht eingebunden",
 			"loadFailed": "Verzeichnis konnte nicht geladen werden",
 			"run": "Makro ausführen",
 			"openInExplorer": "Im Explorer öffnen",
@@ -625,6 +643,7 @@
 			"downloadZIP": "Als ZIP herunterladen",
 			"loading": "Dateien werden geladen...",
 			"directoryNotFound": "Verzeichnis nicht gefunden",
+			"driveUnmounted": "Laufwerk ist nicht eingebunden",
 			"loadFailed": "Verzeichnis konnte nicht geladen werden",
 			"viewMode": "Ansicht",
 			"viewModeAuto": "Automatisch (Kacheln auf kleinen Bildschirmen)",
@@ -719,7 +738,18 @@
 			"repeatPrint": "Nochmal drucken",
 			"repeatSimulation": "Nochmal simulieren",
 			"printNow": "Jetzt drucken",
-			"startJob": "Auftrag starten"
+			"startJob": "Auftrag starten",
+			"feedHold": "Vorschubhalt",
+			"abortMotion": "Abbrechen",
+			"settings": {
+				"feedHoldButton": "Knopf für den Vorschubhalt",
+				"feedHoldButtonHint": "Einen Knopf für den Vorschubhalt unter dem Pausenknopf anzeigen. Ein Vorschubhalt hält alle Bewegungen so schnell an, wie es die Maschine erlaubt, und Fortsetzen fährt an derselben Stelle fort",
+				"feedHoldButtonOptions": {
+					"cncOnly": "Nur im CNC-Modus",
+					"always": "Immer",
+					"never": "Nie"
+				}
+			}
 		},
 		"jobInfo": {
 			"caption": "Jobinformationen",
@@ -843,6 +873,11 @@
 			"machinePosition": "Maschinenposition",
 			"extruders": "Extruderantriebe",
 			"extruderDrive": "Antrieb {0}",
+			"driverState": {
+				"disabled": "Motoren deaktiviert",
+				"idle": "Motoren mit Ruhestrom",
+				"enabled": "Motoren aktiviert"
+			},
 			"speeds": "Geschwindigkeiten",
 			"requestedSpeed": "Angeforderte Geschwindigkeit",
 			"topSpeed": "Maximale Geschwindigkeit",
@@ -936,6 +971,8 @@
 				"showHomeAllButtonHint": "Den Knopf einblenden, der alle Achsen gleichzeitig referenziert",
 				"showAxisHomeButtons": "Referenzierknöpfe je Achse anzeigen",
 				"showAxisHomeButtonsHint": "Den einzelnen Referenzierknopf für jede Achse einblenden",
+				"showFeedHoldControls": "Steuerung für den Vorschubhalt anzeigen",
+				"showFeedHoldControlsHint": "In der Panel-Überschrift einen Knopf für den Vorschubhalt anzeigen, der aktiv ist, solange die Maschine beschäftigt ist oder sich bewegt, und während des Vorschubhalts Knöpfe zum Fortsetzen und Abbrechen",
 				"compensationItems": "Einträge im Kompensationsmenü",
 				"compensationItemsHint": "Festlegen, welche Einträge im Kompensationsmenü angezeigt werden",
 				"moveFeedrate": "Jog-Vorschub",
@@ -1126,7 +1163,16 @@
 			"largeButtonsSmOnly": "nur sm",
 			"largeButtonsSmOnlyHint": "Wirkt sich nur auf kleinen (sm) Touchscreens aus; größere Bildschirme verwenden immer die Standardgröße.",
 			"showEmergencyStop": "NOT-AUS-Schaltfläche anzeigen",
-			"showEmergencyStopHint": "Zeigt die NOT-AUS-Schaltfläche in der App-Leiste, im Vollbild-G-Code-Viewer und bei dauerhaften Meldungsfenstern an"
+			"showEmergencyStopHint": "Zeigt die NOT-AUS-Schaltfläche in der App-Leiste, im Vollbild-G-Code-Viewer und bei dauerhaften Meldungsfenstern an",
+			"showFeedHold": "Schaltfläche für den Vorschubhalt in der App-Leiste",
+			"showFeedHoldHint": "Zeigt neben der NOT-AUS-Schaltfläche eine Schaltfläche für den Vorschubhalt an. Ein Vorschubhalt hält alle Bewegungen so schnell an, wie es die Maschine erlaubt, und dieselbe Schaltfläche fährt an dieser Stelle fort",
+			"showFeedHoldOptions": {
+				"cncOnly": "Nur im CNC-Modus",
+				"always": "Immer",
+				"never": "Nie"
+			},
+			"showFeedHoldStop": "Stoppschaltfläche in der App-Leiste",
+			"showFeedHoldStopHint": "Zeigt neben der Schaltfläche für den Vorschubhalt eine Stoppschaltfläche an. Sie hält alle Bewegungen so schnell an, wie es die Maschine erlaubt, und bricht danach den Auftrag und alle laufenden Makros ab"
 		},
 		"webcam": {
 			"caption": "Webcam",
@@ -1336,6 +1382,9 @@
 		},
 		"plugins": {
 			"caption": "Plugins"
+		},
+		"app": {
+			"caption": "Zurück zur App"
 		}
 	},
 	"plugins": {
