@@ -87,6 +87,12 @@
 	gap: 8px;
 }
 
+@media (max-width: 599.98px) {
+	.tile-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
 /* Vuetify sm breakpoint (600-959 px) - force exactly four tile columns so the Jobs page
    shows a consistent 4-up grid on tablets instead of auto-fill snapping to 2 or 3 depending
    on the exact width */
@@ -138,7 +144,7 @@
 				<v-icon>mdi-arrow-up</v-icon>
 			</v-btn>
 
-			<v-breadcrumbs :items="breadcrumbItems" density="compact"
+			<v-breadcrumbs ref="breadcrumbsRef" :items="breadcrumbItems" density="compact"
 						   class="pa-0 file-list-breadcrumbs">
 				<template #divider>
 					<v-icon :size="isLargeToolbar ? 'default' : undefined">mdi-chevron-right</v-icon>
@@ -274,8 +280,8 @@
 			<v-pull-to-refresh :disabled="!mobile" @load="onPullRefresh">
 			<div v-if="effectiveViewMode === 'tiles'" class="tile-grid pa-2">
 				<v-alert v-if="sortedFileList.length === 0 && !browser.loading.value"
-						 type="info" variant="tonal" density="compact" class="tile-grid-empty">
-					{{ $t(noItemsText) }}
+						 :type="emptyAlertType" variant="tonal" density="compact" class="tile-grid-empty">
+					{{ $t(emptyAlertText) }}
 				</v-alert>
 				<v-card v-for="item in sortedFileList" :key="item.name"
 						class="tile-card d-flex flex-column" variant="flat" rounded="lg"
@@ -902,10 +908,11 @@ const parentDirectory = computed(() => {
 // Pick the no-data alert variant + text based on the last load result - "the directory just
 // happens to be empty" reads very differently from "the directory doesn't exist on the SD card"
 // and from "the connector returned an error we don't know how to render specifically"
-const emptyAlertType = computed(() => browser.errorReason.value === "missing" ? "warning" : (browser.errorReason.value === "error" ? "error" : "info"));
+const emptyAlertType = computed(() => (browser.errorReason.value === "missing" || browser.errorReason.value === "unmounted") ? "warning" : (browser.errorReason.value === "error" ? "error" : "info"));
 const emptyAlertText = computed(() => {
 	switch (browser.errorReason.value) {
 		case "missing": return "list.fileList.directoryNotFound";
+		case "unmounted": return "list.fileList.driveUnmounted";
 		case "error": return "list.fileList.loadFailed";
 		default: return props.noItemsText;
 	}
@@ -932,6 +939,16 @@ const breadcrumbItems = computed(() => {
 	}
 	return items;
 });
+
+const breadcrumbsRef = ref<{ $el?: HTMLElement } | null>(null);
+function scrollBreadcrumbsToEnd() {
+	const el = breadcrumbsRef.value?.$el;
+	if (el) {
+		el.scrollLeft = el.scrollWidth;
+	}
+}
+onMounted(scrollBreadcrumbsToEnd);
+watch(breadcrumbItems, scrollBreadcrumbsToEnd, { flush: "post" });
 
 // Internal -> external: reset selection on any directory change and push the new directory up
 // through the model. The equality guard keeps the parent's reactive proxy from flagging a
@@ -1019,7 +1036,7 @@ async function startRename() {
 		return;
 	}
 	const oldName = selection.value[0];
-	const name = (await getStringInput(i18n.global.t("dialog.rename.title", [oldName]), i18n.global.t("dialog.rename.prompt"), oldName))?.trim();
+	const name = (await getStringInput(i18n.global.t("dialog.rename.title", [oldName]), i18n.global.t("dialog.rename.prompt"), oldName, undefined, undefined, true))?.trim();
 	if (!name || name === oldName) {
 		return;
 	}

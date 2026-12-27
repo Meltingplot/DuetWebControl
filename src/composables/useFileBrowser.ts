@@ -1,4 +1,4 @@
-import { FileListItem, DirectoryNotFoundError, DisconnectedError } from "@duet3d/connectors";
+import { FileListItem, DirectoryNotFoundError, DisconnectedError, DriveUnmountedError } from "@duet3d/connectors";
 import { Volume } from "@duet3d/objectmodel";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -47,11 +47,11 @@ export function useFileBrowser(options: FileBrowserOptions) {
 	const filelist = ref<Array<FileBrowserItem>>([]);
 	const loading = ref(false);
 	// Sticky reason for the last failed load - null on success (the list may still be empty, that
-	// just isn't an error), "missing" for a 404 from the connector, "error" for anything else
+	// just isn't an error), "missing" for a 404 from the connector, "unmounted" when the volume is not
+	// mounted, "error" for anything else
 	// Consumers branch their no-data alert text/severity on this instead of always showing the
 	// generic "no files" copy when the directory simply doesn't exist or the fetch blew up
-	const errorReason = ref<"missing" | "error" | null>(null);
-	let wasMounted = false;
+	const errorReason = ref<"missing" | "unmounted" | "error" | null>(null);
 
 	// One-shot guard: if the caller seeded us with pre-fetched data (typically from a route
 	// data loader), use it for the initial render and skip the on-mount fetch. Subsequent
@@ -65,13 +65,40 @@ export function useFileBrowser(options: FileBrowserOptions) {
 
 	const volumes = computed<Array<Volume>>(() => machineStore.model.volumes);
 
-	async function loadDirectory(target: string) {
+	// Loads requested while another one was running, run once that finishes. A refresh resolves the
+	// directory only then, a navigation started meanwhile would be undone by the old one otherwise
+	let pendingTarget: string | null = null, pendingRefresh = false;
+	// Covers the running load and everything queued behind it, so callers of a queued request can await it
+	let inflight: Promise<void> = Promise.resolve();
+	// Bumped on disconnect. A load from an older connection may settle late or never and must not touch the state
+	let generation = 0;
+
+	function loadDirectory(target: string): Promise<void> {
 		if (loading.value) {
+			pendingTarget = target;
+		} else {
+			inflight = runLoad(target);
+		}
+		return inflight;
+	}
+
+	async function runLoad(target: string) {
+		// DSF drops unmounted drives from the list instead of flagging them
+		const volume = Path.getVolume(target);
+		if (volumes.value.length > 0 && (volume >= volumes.value.length || !volumes.value[volume].mounted)) {
+			directory.value = target;
+			filelist.value = [];
+			errorReason.value = "unmounted";
 			return;
 		}
+
 		loading.value = true;
+		const gen = generation;
 		try {
 			const files = (await machineStore.getFileList(target)) as Array<FileBrowserItem>;
+			if (gen !== generation) {
+				return;
+			}
 			// Stable order: directories first, then case-insensitive name within each group
 			files.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 			files.sort((a, b) => (a.isDirectory === b.isDirectory) ? 0 : (a.isDirectory ? -1 : 1));
@@ -85,27 +112,47 @@ export function useFileBrowser(options: FileBrowserOptions) {
 			errorReason.value = null;
 			options.decorate?.(filelist.value, target);
 		} catch (e) {
-			if (e instanceof DirectoryNotFoundError) {
+			if (gen !== generation) {
+				return;
+			}
+			if (e instanceof DirectoryNotFoundError || e instanceof DriveUnmountedError) {
 				// Surface a missing directory inline instead of as a transient error toast - the
 				// alert in the file list already conveys it more clearly than a snackbar that
 				// vanishes after a few seconds
 				directory.value = target;
 				filelist.value = [];
-				errorReason.value = "missing";
-			} else if (!(e instanceof DisconnectedError)) {
+				errorReason.value = (e instanceof DriveUnmountedError) ? "unmounted" : "missing";
+			} else if (!(e instanceof DisconnectedError) && machineStore.isConnected) {
 				console.warn(e);
 				uiStore.notifyError(e, i18n.global.t("error.filelistRequestFailed"));
 				errorReason.value = "error";
 			}
 		} finally {
-			// finally so the early-return `if (loading.value) return;` at the top can't leave the
-			// browser stuck after a disconnect mid-fetch - the connection-drop watcher below also
-			// resets it defensively, but a try/finally keeps the normal path single-source-of-truth
-			loading.value = false;
+			// finally so a failed fetch can't leave `loading` set and queue every later request forever -
+			// the connection-drop watcher below also resets it for fetches that never settle
+			if (gen === generation) {
+				loading.value = false;
+				if (!machineStore.isConnected) {
+					pendingTarget = null;
+					pendingRefresh = false;
+				} else if (pendingTarget !== null) {
+					const next = pendingTarget;
+					pendingTarget = null;
+					pendingRefresh = false;
+					await runLoad(next);
+				} else if (pendingRefresh) {
+					pendingRefresh = false;
+					await runLoad(directory.value);
+				}
+			}
 		}
 	}
 
-	function refresh() {
+	function refresh(): Promise<void> {
+		if (loading.value) {
+			pendingRefresh = true;
+			return inflight;
+		}
 		return loadDirectory(directory.value);
 	}
 
@@ -138,7 +185,6 @@ export function useFileBrowser(options: FileBrowserOptions) {
 
 	onMounted(() => {
 		if (machineStore.isConnected) {
-			wasMounted = volumes.value.length > 0 && volumes.value[0].mounted;
 			if (options.initialFiles && !initialFilesConsumed) {
 				// Pre-fetched data already populated filelist; skip the on-mount refresh
 				initialFilesConsumed = true;
@@ -155,7 +201,6 @@ export function useFileBrowser(options: FileBrowserOptions) {
 
 	watch(() => machineStore.isConnected, (connected) => {
 		if (connected) {
-			wasMounted = volumes.value.length > 0 && volumes.value[0].mounted;
 			refresh();
 		} else {
 			filelist.value = [];
@@ -164,6 +209,9 @@ export function useFileBrowser(options: FileBrowserOptions) {
 			// fire). Clear the flag here so a subsequent reconnect can re-enter loadDirectory
 			// instead of being short-circuited by the "already loading" guard
 			loading.value = false;
+			pendingTarget = null;
+			pendingRefresh = false;
+			generation++;
 		}
 	});
 
@@ -177,24 +225,17 @@ export function useFileBrowser(options: FileBrowserOptions) {
 		}
 	});
 
-	// Wait for the SD volume to come back online after an unmount; the connector silently returns nothing
-	// while unmounted, so a refresh now would just clear the list
-	watch(volumes, () => {
-		if (!machineStore.isConnected) {
-			return;
+	// Mounting or unmounting the displayed volume from elsewhere (PanelDue, M21/M22, a pulled USB drive) reloads
+	// the list; a change of volume through navigation is loadDirectory's business. The path catches another DSF
+	// drive moving into this index after the one before it was dropped
+	watch(() => {
+		const volume = Path.getVolume(directory.value);
+		return [volume, volumes.value[volume]?.mounted, volumes.value[volume]?.path] as const;
+	}, ([volume, mounted, path], [prevVolume, prevMounted, prevPath]) => {
+		if (machineStore.isConnected && volume === prevVolume && (mounted !== prevMounted || path !== prevPath)) {
+			refresh();
 		}
-		const volIndex = Path.getVolume(directory.value);
-		if (volIndex < 0 || volIndex >= volumes.value.length) {
-			return;
-		}
-		const mounted = volumes.value[volIndex].mounted;
-		if (mounted !== wasMounted) {
-			wasMounted = mounted;
-			if (mounted) {
-				refresh();
-			}
-		}
-	}, { deep: true });
+	});
 
 	return {
 		directory,

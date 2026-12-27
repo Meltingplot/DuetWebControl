@@ -241,6 +241,7 @@
 	"event": {
 		"connectError": "Failed to connect to {0}",
 		"connected": "Connected to {0}",
+		"connectedUnnamed": "Connected!",
 		"connectionLost": "Failed to maintain connection to {0}",
 		"updateStarted": "Update started, the connection may be interrupted",
 		"updateFinished": "Update finished",
@@ -249,6 +250,7 @@
 		"reconnected": "Connection established",
 		"disconnectError": "Failed to disconnect from {0}",
 		"disconnected": "Disconnected from {0}",
+		"disconnectedUnnamed": "Disconnected from machine",
 		"dwcPluginLoadError": "Failed to load DWC plugin {0}: {1}",
 		"startupError": "Error in start-up file {0} line {1}: {2}",
 		"settingsConflict": "Another UI session changed settings you also edited; your changes were kept",
@@ -298,6 +300,7 @@
 		"sdCard": "SD Card {0}",
 		"mounted": "mounted",
 		"notMounted": "not mounted",
+		"unmount": "Unmount",
 		"extracting": "Extracting",
 		"uploading": "Uploading",
 		"active": "Active",
@@ -364,6 +367,10 @@
 			"successTitle": "SD card mounted",
 			"errorTitle": "Failed to mount SD card"
 		},
+		"unmount": {
+			"successTitle": "Drive unmounted",
+			"errorTitle": "Failed to unmount drive"
+		},
 		"pluginLoad": {
 			"title": "Loading plugins...",
 			"message": "Please stand by while plugins are being loaded..."
@@ -422,7 +429,6 @@
 	},
 	"layout": {
 		"backToHub": "Back to home",
-		"listDevices": "Back to device list",
 		"statusPanel": "Status",
 		"showStatusPanel": "Show status panel",
 		"hideStatusPanel": "Hide status panel",
@@ -592,6 +598,7 @@
 			"caption": "Macros",
 			"noMacros": "No Macros",
 			"directoryNotFound": "Directory not found",
+			"driveUnmounted": "Drive is not mounted",
 			"loadFailed": "Failed to load directory",
 			"run": "Run Macro",
 			"openInExplorer": "Open in Explorer",
@@ -635,6 +642,7 @@
 			"downloadZIP": "Download as ZIP",
 			"loading": "Loading files...",
 			"directoryNotFound": "Directory not found",
+			"driveUnmounted": "Drive is not mounted",
 			"loadFailed": "Failed to load directory",
 			"viewMode": "View mode",
 			"viewModeAuto": "Auto (tiles on small screens)",
@@ -864,6 +872,11 @@
 			"machinePosition": "Machine Position",
 			"extruders": "Extruder Drives",
 			"extruderDrive": "Drive {0}",
+			"driverState": {
+				"disabled": "Motors disabled",
+				"idle": "Motors at idle current",
+				"enabled": "Motors enabled"
+			},
 			"speeds": "Speeds",
 			"requestedSpeed": "Requested Speed",
 			"topSpeed": "Top Speed",
@@ -1368,6 +1381,9 @@
 		},
 		"plugins": {
 			"caption": "Plugins"
+		},
+		"app": {
+			"caption": "Back to app"
 		}
 	},
 	"plugins": {
