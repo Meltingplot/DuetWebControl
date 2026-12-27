@@ -1,6 +1,6 @@
 // Meltingplot fork: regression test for the Monaco setup, which upstream 6f279e21 ("Added Ctrl+Click navigation
-// to the G-code editor") made call registerDuetLinkHandler, an export no published @duet3d/monacotokens has
-// (3.7.1 lacks it). Calling it unchecked rejected the setup that every editor awaits
+// to the G-code editor") made call registerDuetLinkHandler. @duet3d/monacotokens has it since 3.7.2-alpha.4;
+// 3.7.1 lacked it, and the call then rejected the setup that every editor awaits
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // ensureMonaco() loads these before it touches the tokens package (src/utils/monaco.ts:22-30). The worker and
@@ -23,16 +23,6 @@ describe("ensureMonaco", () => {
 		vi.doUnmock("@duet3d/monacotokens");
 	});
 
-	it("loads Monaco when the tokens package has no registerDuetLinkHandler", async () => {
-		const registerDuetLanguages = vi.fn();
-		// A module namespace reads a missing export as undefined. The vitest mock throws on a key its factory
-		// does not return, so the key is there with the value the real package gives
-		const ensureMonaco = await loadEnsureMonaco({ registerDuetLanguages, registerDuetLinkHandler: undefined });
-
-		await expect(ensureMonaco()).resolves.toBe(monaco);
-		expect(registerDuetLanguages).toHaveBeenCalledWith(monaco);
-	});
-
 	it("registers the link handler when the tokens package has registerDuetLinkHandler", async () => {
 		const registerDuetLinkHandler = vi.fn();
 		const ensureMonaco = await loadEnsureMonaco({ registerDuetLanguages: vi.fn(), registerDuetLinkHandler });
@@ -45,11 +35,10 @@ describe("ensureMonaco", () => {
 		});
 	});
 
-	// Fails once an update of @duet3d/monacotokens brings registerDuetLinkHandler: then drop the guard in
-	// src/utils/monaco.ts:32-37 for upstream's plain call, and this case with it
-	it("runs against a tokens package without registerDuetLinkHandler", async () => {
+	// @duet3d/monacotokens 3.7.1 lacked it, and the unchecked call rejected the setup of every editor
+	it("runs against a tokens package that has registerDuetLinkHandler", async () => {
 		const tokens = await vi.importActual<Record<string, unknown>>("@duet3d/monacotokens");
 
-		expect(tokens.registerDuetLinkHandler).toBeUndefined();
+		expect(tokens.registerDuetLinkHandler).toBeTypeOf("function");
 	});
 });
