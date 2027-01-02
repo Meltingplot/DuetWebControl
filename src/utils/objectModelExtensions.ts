@@ -6,3 +6,8 @@ import { Heat } from "@duet3d/objectmodel";
 
 // Mains frequency in Hz or null (Meltingplot/DuetSoftwareFramework#346)
 Object.defineProperty(Heat.prototype, "mainsFrequency", { value: null, writable: true, configurable: true });
+
+// RRF reports the mains frequency with two decimals, but a JSON number loses the trailing zeros on its way through DSF
+export function formatModelValue(name: string | number, value: unknown): string {
+	return (name === "mainsFrequency" && typeof value === "number") ? value.toFixed(2) : String(value);
+}

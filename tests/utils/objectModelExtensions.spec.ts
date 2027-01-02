@@ -3,7 +3,7 @@ import ObjectModel, { Heat } from "@duet3d/objectmodel";
 import { afterEach, describe, expect, it } from "vitest";
 import { nextTick, reactive, watch } from "vue";
 
-import "@/utils/objectModelExtensions";
+import { formatModelValue } from "@/utils/objectModelExtensions";
 
 const heatOf = (model: unknown) => (model as { heat: Record<string, unknown> }).heat;
 
@@ -42,5 +42,11 @@ describe("heat.mainsFrequency", () => {
 
 	it("is still missing in the package, else the extension can go", () => {
 		expect(Object.keys(new Heat())).not.toContain("mainsFrequency");
+	});
+
+	it("is shown with two decimals, other values are not changed", () => {
+		expect([50, 49.9, 49.98].map(value => formatModelValue("mainsFrequency", value))).toEqual(["50.00", "49.90", "49.98"]);
+		expect(formatModelValue("coldExtrudeTemperature", 160)).toBe("160");
+		expect(formatModelValue(0, 1.5)).toBe("1.5");
 	});
 });
