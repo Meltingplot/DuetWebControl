@@ -126,6 +126,7 @@ import i18n from "@/i18n";
 import { useMachineStore } from "@/stores/machine";
 import { useSettingsStore } from "@/stores/settings";
 import { copyToClipboard } from "@/utils/clipboard";
+import { formatModelValue } from "@/utils/objectModelExtensions";
 import { getObjectModelDocumentation, toDocumentationHtml } from "@/utils/objectModelDoc";
 
 interface ModelTreeItem {
@@ -223,7 +224,7 @@ function formatLabel(name: string | number, value: unknown): string {
 		if (value instanceof Object) {
 			return String(name);
 		}
-		return `${name} = ${value}`;
+		return `${name} = ${formatModelValue(name, value)}`;
 	} catch {
 		return `${name} = ${i18n.global.t("generic.noValue")}`;
 	}
@@ -404,7 +405,7 @@ const activeValueDisplay = computed<string | null>(() => {
 	if (isDriverId(value)) {
 		return `"${value.toString()}"`;
 	}
-	return String(value);
+	return formatModelValue(item.path[item.path.length - 1].name, value);
 });
 
 // #endregion

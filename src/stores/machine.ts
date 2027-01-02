@@ -3,6 +3,7 @@ import ObjectModel, { type Authoritative, CodeChannel, GCodeFileInfo, initObject
 import type JSZip from "jszip";
 import { defineStore } from "pinia";
 
+import "@/utils/objectModelExtensions";
 import { useCacheStore } from "./cache";
 import { DefaultObjectModel, DefaultPassword, DefaultUsername } from "./defaults";
 import { useSettingsStore } from "./settings";
